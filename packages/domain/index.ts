@@ -3,9 +3,10 @@
 export * as auth from "./auth/auth.service";
 
 export * as plans from "./plans/service";
-export * as billing from "./billing/entitlements"; 
+export * as billing from "./billing/entitlements";
 export * as payment from "./billing/service";
 export * as ai from "./ai/service";
+export * as aicredits from "./ai/aicredits";
 export * as habits from "./habits/service";
 export * as dashboard from "./dashboard/service";
 export * as cms from "./cms";

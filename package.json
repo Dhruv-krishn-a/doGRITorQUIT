@@ -63,7 +63,6 @@
     "typescript": "5.9.2"
   },
   "dependencies": {
-    "@google/generative-ai": "^0.24.1",
     "@studio-freight/react-lenis": "^0.0.47",
     "@supabase/supabase-js": "^2.87.1",
     "@tailwindcss/postcss": "^4.1.17",

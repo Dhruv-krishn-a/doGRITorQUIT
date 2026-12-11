@@ -1,35 +1,51 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { generateAICreditsText } from "../ai/aicredits";
 import { GithubProjectService } from "./service";
 import { GithubRepoService } from "./github.service";
 import { prisma } from "@gritorquit/db";
 
 export const GithubAiService = {
-  async generateRetrospective(projectId: string, featureId: string, userId: string) {
-    const apiKey = process.env.GRITio_ProjectSection_API_KEY;
-    if (!apiKey) throw new Error("AI Integration Error: GRITio_ProjectSection_API_KEY is missing.");
-    const genAI = new GoogleGenerativeAI(apiKey);
-
-    const project = await GithubProjectService.getProjectById(projectId, userId);
+  async generateRetrospective(
+    projectId: string,
+    featureId: string,
+    userId: string,
+  ) {
+    const project = await GithubProjectService.getProjectById(
+      projectId,
+      userId,
+    );
     if (!project) throw new Error("Project not found");
 
-    const feature = project.features.find(f => f.id === featureId);
+    const feature = project.features.find((f) => f.id === featureId);
     if (!feature) throw new Error("Feature not found");
 
     let commits: any[] = [];
     let prs: any[] = [];
-    
+
     if (project.githubRepo && feature.githubBranch) {
       try {
-        commits = await GithubRepoService.getBranchCommits(userId, project.githubRepo, feature.githubBranch);
-        const allPrs = await GithubRepoService.getPullRequests(userId, project.githubRepo);
-        prs = allPrs.filter(pr => pr.branch === feature.githubBranch);
+        commits = await GithubRepoService.getBranchCommits(
+          userId,
+          project.githubRepo,
+          feature.githubBranch,
+        );
+        const allPrs = await GithubRepoService.getPullRequests(
+          userId,
+          project.githubRepo,
+        );
+        prs = allPrs.filter((pr) => pr.branch === feature.githubBranch);
       } catch (err) {
         console.warn("Failed to fetch GitHub evidence:", err);
       }
     }
 
-    const recentCommits = commits.slice(0, 30).map(c => `- ${c.message} (by ${c.author})`).join("\n");
-    const recentPrs = prs.slice(0, 5).map(pr => `- PR #${pr.id}: ${pr.title} [${pr.state}]`).join("\n");
+    const recentCommits = commits
+      .slice(0, 30)
+      .map((c) => `- ${c.message} (by ${c.author})`)
+      .join("\n");
+    const recentPrs = prs
+      .slice(0, 5)
+      .map((pr) => `- PR #${pr.id}: ${pr.title} [${pr.state}]`)
+      .join("\n");
 
     const prompt = `
       You are an expert Senior Engineering Manager. Generate a retrospective for feature: "${feature.title}".
@@ -45,39 +61,61 @@ export const GithubAiService = {
       ### 💡 Core Lesson
     `;
 
-    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
-    const result = await model.generateContent(prompt);
-    const responseText = result.response.text();
+    const responseText = await generateAICreditsText(prompt);
 
     return prisma.githubFeature.update({
       where: { id: featureId },
-      data: { learningNotes: responseText }
+      data: { learningNotes: responseText },
     });
   },
 
-  async generateInitialFeatures(projectId: string, userId: string, userProvidedDescription?: string) {
-    const apiKey = process.env.GRITio_ProjectSection_API_KEY;
-    if (!apiKey) throw new Error("AI Integration Error: GRITio_ProjectSection_API_KEY is missing.");
-    const genAI = new GoogleGenerativeAI(apiKey);
-
-    const project = await GithubProjectService.getProjectById(projectId, userId);
+  async generateInitialFeatures(
+    projectId: string,
+    userId: string,
+    userProvidedDescription?: string,
+  ) {
+    const project = await GithubProjectService.getProjectById(
+      projectId,
+      userId,
+    );
     if (!project) throw new Error("Project not found");
 
     // Fetch PRD and Flows for context
-    const prdNote = project.requirementsNoteId ? await prisma.note.findUnique({ where: { id: project.requirementsNoteId } }) : null;
-    const userFlowNote = project.userFlowNoteId ? await prisma.note.findUnique({ where: { id: project.userFlowNoteId } }) : null;
-    const systemFlowNote = project.systemFlowNoteId ? await prisma.note.findUnique({ where: { id: project.systemFlowNoteId } }) : null;
+    const prdNote = project.requirementsNoteId
+      ? await prisma.note.findUnique({
+          where: { id: project.requirementsNoteId },
+        })
+      : null;
+    const userFlowNote = project.userFlowNoteId
+      ? await prisma.note.findUnique({ where: { id: project.userFlowNoteId } })
+      : null;
+    const systemFlowNote = project.systemFlowNoteId
+      ? await prisma.note.findUnique({
+          where: { id: project.systemFlowNoteId },
+        })
+      : null;
 
     let repoContext = "";
     if (project.githubRepo) {
       try {
         const repo = project.githubRepo;
         const tree = await GithubRepoService.getRepoTree(userId, repo);
-        const folderStructure = tree.map(t => `- ${t.path} (${t.type})`).join("\n");
-        const packageJsonStr = await GithubRepoService.getFileContent(userId, repo, 'package.json');
+        const folderStructure = tree
+          .map((t) => `- ${t.path} (${t.type})`)
+          .join("\n");
+        const packageJsonStr = await GithubRepoService.getFileContent(
+          userId,
+          repo,
+          "package.json",
+        );
         let dependencies = "None";
-        if (packageJsonStr) { try { const pkg = JSON.parse(packageJsonStr); dependencies = Object.keys(pkg.dependencies || {}).join(", "); } catch(e) {} }
-        
+        if (packageJsonStr) {
+          try {
+            const pkg = JSON.parse(packageJsonStr);
+            dependencies = Object.keys(pkg.dependencies || {}).join(", ");
+          } catch (e) {}
+        }
+
         repoContext = `
         REPOSITORY DATA:
         File Tree: ${folderStructure}
@@ -114,9 +152,7 @@ export const GithubAiService = {
       ]
     `;
 
-    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
-    const result = await model.generateContent(prompt);
-    let text = result.response.text().trim();
+    let text = (await generateAICreditsText(prompt)).trim();
 
     // Robust extraction: Find the first [ and last ]
     const start = text.indexOf("[");
@@ -139,39 +175,43 @@ export const GithubAiService = {
     const createdFeatures = [];
     for (const f of featuresList.slice(0, 15)) {
       if (!f.title) continue;
-      const newFeature = await GithubProjectService.createFeature({ 
-        projectId, 
-        title: f.title, 
-        description: `${f.description || ""}\n\nTechnical Notes: ${f.technical_details || "N/A"}`
+      const newFeature = await GithubProjectService.createFeature({
+        projectId,
+        title: f.title,
+        description: `${f.description || ""}\n\nTechnical Notes: ${f.technical_details || "N/A"}`,
       });
       const updated = await prisma.githubFeature.update({
-         where: { id: newFeature.id },
-         data: { 
-           sdlcPhaseId: f.stage || "DEV", 
-           githubBranch: null 
-         }
+        where: { id: newFeature.id },
+        data: {
+          sdlcPhaseId: f.stage || "DEV",
+          githubBranch: null,
+        },
       });
       createdFeatures.push(updated);
     }
     return createdFeatures;
-    },
+  },
 
-  async generateExecutionStrategy(projectId: string, iterationId: string, methodology: string) {
-    const apiKey = process.env.GRITio_ProjectSection_API_KEY;
-    if (!apiKey) throw new Error("AI Integration Error: GRITio_ProjectSection_API_KEY is missing.");
-    const genAI = new GoogleGenerativeAI(apiKey);
-
+  async generateExecutionStrategy(
+    projectId: string,
+    iterationId: string,
+    methodology: string,
+  ) {
     const iteration = await prisma.projectIteration.findUnique({
       where: { id: iterationId },
-      include: { prdVersion: true, userFlowVersion: true, systemFlowVersion: true }
+      include: {
+        prdVersion: true,
+        userFlowVersion: true,
+        systemFlowVersion: true,
+      },
     });
 
     if (!iteration) throw new Error("Iteration not found");
 
     const project = await prisma.githubProject.findUnique({
-      where: { id: projectId }
+      where: { id: projectId },
     });
-    
+
     if (!project) throw new Error("Project not found");
 
     const prompt = `
@@ -203,15 +243,15 @@ export const GithubAiService = {
       ]
     `;
 
-    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
-    const result = await model.generateContent(prompt);
-    let text = result.response.text().trim();
+    let text = (await generateAICreditsText(prompt)).trim();
 
     const start = text.indexOf("[");
     const end = text.lastIndexOf("]");
 
     if (start === -1 || end === -1) {
-      throw new Error("AI generated an invalid execution strategy. Please try again.");
+      throw new Error(
+        "AI generated an invalid execution strategy. Please try again.",
+      );
     }
 
     const jsonStr = text.substring(start, end + 1);
@@ -219,45 +259,51 @@ export const GithubAiService = {
     try {
       epicsList = JSON.parse(jsonStr);
     } catch (e) {
-      throw new Error("AI execution strategy parsing failed. Please try again.");
+      throw new Error(
+        "AI execution strategy parsing failed. Please try again.",
+      );
     }
 
     const createdEpics = [];
     for (const epic of epicsList) {
       if (!epic.epic) continue;
-      
+
       const newEpic = await prisma.githubFeature.create({
-         data: {
-           project: { connect: { id: projectId } },
-           ...(iterationId ? { iteration: { connect: { id: iterationId } } } : {}),
-           title: epic.epic,
-           description: epic.description || "",
-           status: "TODO"
-         }
+        data: {
+          project: { connect: { id: projectId } },
+          ...(iterationId
+            ? { iteration: { connect: { id: iterationId } } }
+            : {}),
+          title: epic.epic,
+          description: epic.description || "",
+          status: "TODO",
+        },
       });
-      
+
       if (epic.tasks && Array.isArray(epic.tasks)) {
         for (const task of epic.tasks) {
           if (!task.title) continue;
           await prisma.githubFeature.create({
             data: {
               project: { connect: { id: projectId } },
-              ...(iterationId ? { iteration: { connect: { id: iterationId } } } : {}),
+              ...(iterationId
+                ? { iteration: { connect: { id: iterationId } } }
+                : {}),
               parent: { connect: { id: newEpic.id } },
               sdlcPhaseId: task.phase || "DEV",
               title: task.title,
               description: task.details || "",
-              status: "TODO"
-            }
+              status: "TODO",
+            },
           });
         }
       }
 
       const epicWithTasks = await prisma.githubFeature.findUnique({
         where: { id: newEpic.id },
-        include: { subTasks: true }
+        include: { subTasks: true },
       });
-      
+
       if (epicWithTasks) {
         createdEpics.push(epicWithTasks);
       }
@@ -266,22 +312,28 @@ export const GithubAiService = {
   },
 
   async generatePRD(projectName: string, description: string) {
-    const apiKey = process.env.GRITio_ProjectSection_API_KEY;
-    const genAI = new GoogleGenerativeAI(apiKey || "");
     const prompt = `Generate a detailed PRD for project: "${projectName}". Description: ${description}. Include Overview, Functional Reqs, Non-Functional Reqs, Success Metrics. Format in Markdown.`;
-    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
-    const result = await model.generateContent(prompt);
-    return result.response.text();
+    return generateAICreditsText(prompt);
   },
 
-  async generateBlueprint(projectId: string, userId: string, type: "USER_FLOW" | "SYSTEM_FLOW") {
-    const project = await GithubProjectService.getProjectById(projectId, userId);
+  async generateBlueprint(
+    projectId: string,
+    userId: string,
+    type: "USER_FLOW" | "SYSTEM_FLOW",
+  ) {
+    const project = await GithubProjectService.getProjectById(
+      projectId,
+      userId,
+    );
     if (!project) throw new Error("Project not found");
-    const prdNote = project.requirementsNoteId ? await prisma.note.findUnique({ where: { id: project.requirementsNoteId } }) : null;
-    const userFlowNote = project.userFlowNoteId ? await prisma.note.findUnique({ where: { id: project.userFlowNoteId } }) : null;
-
-    const apiKey = process.env.GRITio_ProjectSection_API_KEY;
-    const genAI = new GoogleGenerativeAI(apiKey || "");
+    const prdNote = project.requirementsNoteId
+      ? await prisma.note.findUnique({
+          where: { id: project.requirementsNoteId },
+        })
+      : null;
+    const userFlowNote = project.userFlowNoteId
+      ? await prisma.note.findUnique({ where: { id: project.userFlowNoteId } })
+      : null;
 
     let prompt = "";
     if (type === "USER_FLOW") {
@@ -290,31 +342,108 @@ export const GithubAiService = {
       prompt = `Create a System Architecture Flow for "${project.name}". Context: ${JSON.stringify(prdNote?.content)} and User Flow: ${JSON.stringify(userFlowNote?.content)}. Format in Markdown.`;
     }
 
-    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
-    const result = await model.generateContent(prompt);
-    const markdown = result.response.text();
+    const markdown = await generateAICreditsText(prompt);
 
-    const blocks: any[] = [{ id: `b-${Date.now()}`, type: "heading", props: { level: 1 }, content: [{ type: "text", text: type === "USER_FLOW" ? "User Flow" : "System Architecture", styles: {} }] }];
-    markdown.split("\n").filter(l => l.trim()).forEach((l, i) => {
-      blocks.push({ id: `b-${Date.now()}-${i}`, type: l.startsWith("#") ? "heading" : "paragraph", props: l.startsWith("#") ? { level: 2 } : {}, content: [{ type: "text", text: l.replace(/#/g, "").trim(), styles: {} }] });
-    });
+    const blocks: any[] = [
+      {
+        id: `b-${Date.now()}`,
+        type: "heading",
+        props: { level: 1 },
+        content: [
+          {
+            type: "text",
+            text: type === "USER_FLOW" ? "User Flow" : "System Architecture",
+            styles: {},
+          },
+        ],
+      },
+    ];
+    markdown
+      .split("\n")
+      .filter((l) => l.trim())
+      .forEach((l, i) => {
+        blocks.push({
+          id: `b-${Date.now()}-${i}`,
+          type: l.startsWith("#") ? "heading" : "paragraph",
+          props: l.startsWith("#") ? { level: 2 } : {},
+          content: [
+            { type: "text", text: l.replace(/#/g, "").trim(), styles: {} },
+          ],
+        });
+      });
 
     const note = await prisma.note.create({
-      data: { userId, title: type === "USER_FLOW" ? "User Flow" : "System Flow", content: { hybrid: true, version: 3, content: { blocks, strokes: [] } } as any, category: "PROJECT" }
+      data: {
+        userId,
+        title: type === "USER_FLOW" ? "User Flow" : "System Flow",
+        content: {
+          hybrid: true,
+          version: 3,
+          content: { blocks, strokes: [] },
+        } as any,
+        category: "PROJECT",
+      },
     });
 
-    await prisma.githubProject.update({ where: { id: projectId }, data: { [type === "USER_FLOW" ? "userFlowNoteId" : "systemFlowNoteId"]: note.id } });
+    await prisma.githubProject.update({
+      where: { id: projectId },
+      data: {
+        [type === "USER_FLOW" ? "userFlowNoteId" : "systemFlowNoteId"]: note.id,
+      },
+    });
     return note;
   },
 
-  async generateInitialRequirementsNote(userId: string, projectId: string, projectName: string, description: string) {
+  async generateInitialRequirementsNote(
+    userId: string,
+    projectId: string,
+    projectName: string,
+    description: string,
+  ) {
     const prdMarkdown = await this.generatePRD(projectName, description);
-    const blocks: any[] = [{ id: `b-${Date.now()}`, type: "heading", props: { level: 1 }, content: [{ type: "text", text: `${projectName} - Requirements`, styles: { bold: true } }] }];
-    prdMarkdown.split("\n").filter(l => l.trim()).forEach((line, index) => {
-       blocks.push({ id: `b-${Date.now()}-${index}`, type: line.startsWith("#") ? "heading" : "paragraph", props: line.startsWith("#") ? { level: 2 } : {}, content: [{ type: "text", text: line.replace(/#/g, "").trim(), styles: {} }] });
+    const blocks: any[] = [
+      {
+        id: `b-${Date.now()}`,
+        type: "heading",
+        props: { level: 1 },
+        content: [
+          {
+            type: "text",
+            text: `${projectName} - Requirements`,
+            styles: { bold: true },
+          },
+        ],
+      },
+    ];
+    prdMarkdown
+      .split("\n")
+      .filter((l) => l.trim())
+      .forEach((line, index) => {
+        blocks.push({
+          id: `b-${Date.now()}-${index}`,
+          type: line.startsWith("#") ? "heading" : "paragraph",
+          props: line.startsWith("#") ? { level: 2 } : {},
+          content: [
+            { type: "text", text: line.replace(/#/g, "").trim(), styles: {} },
+          ],
+        });
+      });
+    const note = await prisma.note.create({
+      data: {
+        userId,
+        title: `${projectName} - Requirements`,
+        content: {
+          hybrid: true,
+          version: 3,
+          content: { blocks, strokes: [] },
+        } as any,
+        category: "PROJECT",
+      },
     });
-    const note = await prisma.note.create({ data: { userId, title: `${projectName} - Requirements`, content: { hybrid: true, version: 3, content: { blocks, strokes: [] } } as any, category: "PROJECT" } });
-    await prisma.githubProject.update({ where: { id: projectId }, data: { requirementsNoteId: note.id } });
+    await prisma.githubProject.update({
+      where: { id: projectId },
+      data: { requirementsNoteId: note.id },
+    });
     return note;
-  }
+  },
 };

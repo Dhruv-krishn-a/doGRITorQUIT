@@ -20,6 +20,7 @@ dist/
 .turbo
 .vercel
 node_modules/
+*.tsbuildinfo
 
 # Tauri
 apps/*/src-tauri/target/

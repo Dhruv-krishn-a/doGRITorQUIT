@@ -12,7 +12,6 @@
     "build": "tsc --noEmit --incremental"
   },
   "dependencies": {
-    "@google/generative-ai": "^0.24.1",
     "@gritorquit/db": "workspace:*",
     "@types/react-virtualized-auto-sizer": "^1.0.8",
     "octokit": "^5.0.5",
